@@ -7,6 +7,7 @@ EXAMPLES = {
 examples:
   system collect                     system info -> reports/<host>/system-info.json
   system repos --sort changed        git repos with uncommitted work, stalest first
+  system hosts                       kernel, CPU, RAM, disk of this machine and all ~/.ssh/config hosts
   system projects --audit            classify projects and audit their dependencies
   system cleanup                     dry run: what would be freed
   system <command> --help            examples for one command
@@ -61,7 +62,7 @@ examples:
   make cleanup                               same as cleanup --apply""",
 }
 
-from system import postgres, projects, pyversions, repos, space
+from system import hosts, postgres, projects, pyversions, repos, space
 from system.cleanup import cleanup
 from system.collect import collect, save
 
@@ -74,6 +75,12 @@ def main() -> None:
 
     sub.add_parser(
         "collect", help="save system info to reports/<hostname>/system-info.json"
+    )
+
+    sub.add_parser(
+        "hosts",
+        help="kernel, CPU (avx512_bf16), cores, RAM and disk of this machine"
+        " and every host in ~/.ssh/config (via ssh)",
     )
 
     sub.add_parser(
@@ -210,6 +217,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "collect":
         print(f"Saved system info to {save(collect())}")
+    elif args.command == "hosts":
+        info = hosts.survey()
+        hosts.show(info)
+        print(f"\nSaved to {save(info, 'hosts.json')}")
     elif args.command == "postgres":
         info = postgres.check()
         postgres.show(info)

@@ -2,7 +2,7 @@
 # which would block `uv cache prune` inside the cleanup.
 SYSTEM := .venv/bin/system
 
-.PHONY: collect cleanup postgres pyversions space projects audit repos push
+.PHONY: collect cleanup postgres pyversions space projects audit repos hosts push
 
 collect:
 	$(SYSTEM) collect
@@ -27,6 +27,9 @@ audit:
 
 repos:
 	$(SYSTEM) repos
+
+hosts:
+	$(SYSTEM) hosts
 
 # origin (GitLab, the default for `git push`) and the GitHub mirror.
 push:
