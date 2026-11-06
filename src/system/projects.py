@@ -17,6 +17,7 @@ idea/archive projects).
 
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import tarfile
@@ -102,7 +103,58 @@ def signals(project: Path) -> dict:
         "has_remote": bool(git(project, "remote")) if has_git else False,
         "unpushed": int(ahead) if ahead else 0,
         "venv_bytes": dir_size(project / ".venv"),
+        "django": django_version(project, lock),
     }
+
+
+DJANGO_DIST = re.compile(r"[Dd]jango-(\d[^-]*)\.dist-info")
+
+
+def venv_django(project: Path) -> str | None:
+    """Django version installed in the project's .venv (what actually runs)."""
+    for site in (project / ".venv" / "lib").glob("python*/site-packages"):
+        for dist in site.glob("*.dist-info"):
+            if match := DJANGO_DIST.fullmatch(dist.name):
+                return match[1]
+    return None
+
+
+def locked_django(project: Path, lock_file: str | None) -> str | None:
+    """Django version pinned in uv.lock or poetry.lock (both list [[package]] tables)."""
+    if lock_file is None:
+        return None
+    try:
+        data = tomllib.loads((project / lock_file).read_text())
+    except OSError, tomllib.TOMLDecodeError:
+        return None
+    return next(
+        (
+            pkg.get("version")
+            for pkg in data.get("package", [])
+            if str(pkg.get("name", "")).lower() == "django"
+        ),
+        None,
+    )
+
+
+def django_version(project: Path, lock_file: str | None) -> dict | None:
+    """Django in use: the .venv version, else the locked one. None for non-Django projects."""
+    installed = venv_django(project)
+    locked = locked_django(project, lock_file)
+    if installed is None and locked is None:
+        return None
+    return {
+        "version": installed or locked,
+        "source": ".venv" if installed else lock_file,
+        "installed": installed,
+        "locked": locked,
+    }
+
+
+def django_label(django: dict | None) -> str:
+    if django is None:
+        return ""
+    return django["version"] + ("" if django["source"] == ".venv" else " (lock)")
 
 
 def archive_slug(project: Path) -> str:
@@ -147,6 +199,15 @@ def advise(
         notes.append("archive not created yet (--archive)")
     if running:
         notes.append(f"running from its venv (pids {running})")
+    django = row.get("django")
+    if (
+        django
+        and django["installed"]
+        and django["locked"] not in (None, django["installed"])
+    ):
+        notes.append(
+            f".venv has Django {django['installed']}, {row['lock_file']} pins {django['locked']}: sync the venv"
+        )
     # Backup risks matter for anything we might delete or rely on.
     if not row["has_git"]:
         notes.append("no git: nothing but file sync/backup protects this code")
@@ -401,13 +462,17 @@ def archive_paths(paths: list[str], remove_venvs: bool) -> None:
 def show(info: dict) -> None:
     age = lambda v: "-" if v is None else str(v)
     width = max((len(r["project"]) for r in info["projects"]), default=10)
+    django_width = max(
+        (len(django_label(r.get("django"))) for r in info["projects"]), default=0
+    )
+    django_width = max(django_width, len("django"))
     print(
-        f"{'status':<13}{'project':<{width}}  {'commit_d':>8} {'lock_d':>7} {'venv':>10}"
+        f"{'status':<13}{'project':<{width}}  {'commit_d':>8} {'lock_d':>7} {'venv':>10}  {'django':<{django_width}}"
     )
     for r in info["projects"]:
         venv = human(r["venv_bytes"]) if r["venv_bytes"] is not None else "-"
         print(
-            f"{r['status']:<13}{r['project']:<{width}}  {age(r['commit_age_days']):>8} {age(r['lock_age_days']):>7} {venv:>10}"
+            f"{r['status']:<13}{r['project']:<{width}}  {age(r['commit_age_days']):>8} {age(r['lock_age_days']):>7} {venv:>10}  {django_label(r.get('django')):<{django_width}}".rstrip()
         )
     unclassified = sum(r["status"] == "unclassified" for r in info["projects"])
     if unclassified:
