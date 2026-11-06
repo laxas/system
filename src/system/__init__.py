@@ -8,7 +8,7 @@ examples:
   system collect                     system info -> reports/<host>/system-info.json
   system repos --sort changed        git repos with uncommitted work, stalest first
   system hosts                       kernel, CPU, RAM, disk of this machine and all ~/.ssh/config hosts
-  system projects --audit            classify projects and audit their dependencies
+  system projects --audit            classify projects, audit dependencies, scan for secrets
   system cleanup                     dry run: what would be freed
   system <command> --help            examples for one command
 
@@ -28,7 +28,7 @@ Projects are classified in projects.toml under [hosts.<hostname>.projects]:
 
 examples:
   system projects                            classification, stale locks, backup risks
-  system projects --audit                    plus uv audit (needs network, ~30 s)
+  system projects --audit                    plus uv audit (needs network, ~30 s) and gitleaks
   system projects --root ~/python            only one root
 
   # archive one or more projects directly
@@ -121,7 +121,7 @@ def main() -> None:
         "projects",
         epilog=EXAMPLES["projects"],
         formatter_class=RAW,
-        help="classify projects, flag stale ones, audit dependencies, archive",
+        help="classify projects, flag stale ones, audit dependencies and secrets, archive",
     )
     pr.add_argument(
         "--root",
@@ -131,7 +131,8 @@ def main() -> None:
     pr.add_argument(
         "--audit",
         action="store_true",
-        help="run uv audit on active/grey projects and unclassified ones with a .venv",
+        help="run uv audit on active/grey projects and unclassified ones with a .venv, "
+        "and gitleaks on every git project",
     )
     pr.add_argument(
         "--archive",

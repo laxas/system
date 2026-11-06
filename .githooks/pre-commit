@@ -1,0 +1,9 @@
+#!/bin/sh
+# Block commits whose staged changes contain secrets. Enable with `make hooks`.
+# False positive: add a `gitleaks:allow` comment on the line, or its fingerprint to .gitleaksignore.
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks not installed (https://github.com/gitleaks/gitleaks/releases)." >&2
+    echo "pre-commit: install it, or skip this check once with git commit --no-verify." >&2
+    exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose .

@@ -154,7 +154,7 @@ def ci_security_gaps(repo: Path) -> list[str] | None:
     file. An empty list means everything is in place."""
     path = repo / ".gitlab-ci.yml"
     try:
-        config = yaml.load(path.read_text(), Loader=CILoader)
+        config = yaml.load(path.read_text(), Loader=CILoader)  # noqa: S506  CILoader is a SafeLoader
     except OSError:
         return None
     except yaml.YAMLError:

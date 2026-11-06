@@ -1,0 +1,9 @@
+#!/bin/sh
+# Block pushes when the git history contains secrets. Enable with `make hooks`.
+# Catches what the pre-commit hook could not: commits made with --no-verify or before the hooks.
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-push: gitleaks not installed (https://github.com/gitleaks/gitleaks/releases)." >&2
+    echo "pre-push: install it, or skip this check once with git push --no-verify." >&2
+    exit 1
+fi
+exec gitleaks git --redact --no-banner --verbose .

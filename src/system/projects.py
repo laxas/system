@@ -1,4 +1,4 @@
-"""Project registry: classify projects, flag stale ones, audit dependencies, archive.
+"""Project registry: classify projects, flag stale ones, audit dependencies and secrets, archive.
 
 Statuses live in projects.toml (per host, keyed by project path):
   active   developed or deployed; dependencies are kept fresh and audited
@@ -6,6 +6,8 @@ Statuses live in projects.toml (per host, keyed by project path):
   idea     old idea, not worth running; should not have a .venv
   archive  to be archived as tar.gz
 Projects missing from the registry are 'unclassified'. They are audited if they have a .venv.
+The secret scan (gitleaks, see leaks.py) covers every git project whatever its status: a leaked
+credential in an archived repo with a remote is as exposed as one in an active repo.
 
 Screening only reports. Audit findings are never fixed here: upgrading dependencies needs tests
 and judgement, so it is done per project in a separate session. The only changes this module can
@@ -20,10 +22,12 @@ import subprocess
 import tarfile
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from system import leaks
 from system.collect import REPO_ROOT
 from system.pyversions import DEFAULT_ROOTS, find_projects, processes_in, version_key
 from system.space import dir_size
@@ -266,6 +270,10 @@ def survey(roots: list[str] | None, audit: bool) -> dict:
     reg = load_registry(host)
     found = find_projects(roots or reg["roots"])
     running = processes_in({p: (p / ".venv").resolve() for p in found})
+    secrets = {}
+    if audit:  # gitleaks is the slow part of the audit; projects are independent
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            secrets = dict(zip(found, pool.map(leaks.scan_project, found)))
     rows = []
     for project in found:
         status = reg["projects"].get(str(project))
@@ -297,6 +305,13 @@ def survey(roots: list[str] | None, audit: bool) -> dict:
                 row["notes"].append(f"audit failed: {result['reason']}")
             elif result["status"] == "skipped" and status in ("active", "grey"):
                 row["notes"].append(f"audit skipped: {result['reason']}")
+        if audit:
+            row["secrets"] = secrets[project]
+            scan = row["secrets"]
+            if scan["status"] == "leaks":
+                row["notes"].extend(leaks.summarize(scan["findings"]))
+            elif scan["status"] == "error":
+                row["notes"].append(f"secret scan failed: {scan['reason']}")
         rows.append(row)
     missing = [p for p in reg["projects"] if p not in {str(f) for f in found}]
     order = {
@@ -406,4 +421,4 @@ def show(info: dict) -> None:
     for path in info["registered_but_missing"]:
         print(f"  registered but not found on disk: {path}")
     if not info["audited"]:
-        print("\n(dependency audit not run: use --audit)")
+        print("\n(dependency audit and secret scan not run: use --audit)")
