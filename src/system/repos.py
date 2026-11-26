@@ -13,8 +13,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
 # Marker file -> dependency/packaging tool, in display order.
 TOOL_MARKERS = (
     ("uv.lock", "uv"),
@@ -38,7 +36,6 @@ COLORS = {
     "no remote": "1;31",
     "no upstream": "35",
     "clean": "32",
-    "ci": "31",
     "pipeline": "34",
     "error": "1;31",
     "branch": "90",
@@ -108,78 +105,6 @@ def detect_ci(repo: Path) -> list[str]:
     ):
         found.append("github")
     return found
-
-
-# GitLab security scanning every .gitlab-ci.yml must set up. The reference config:
-#
-#   stages: [test, secret-detection]
-#   sast:
-#     stage: test
-#   include:
-#   - template: Security/SAST.gitlab-ci.yml
-#   - template: Security/Secret-Detection.gitlab-ci.yml
-#   variables:
-#     SECRET_DETECTION_ENABLED: 'true'
-#   secret_detection:
-#     stage: secret-detection
-CI_TEMPLATES = {
-    "SAST": "Security/SAST.gitlab-ci.yml",
-    "Secret-Detection": "Security/Secret-Detection.gitlab-ci.yml",
-}
-CI_JOB_STAGES = {"sast": "test", "secret_detection": "secret-detection"}
-CI_VARIABLES = {"SECRET_DETECTION_ENABLED": "true"}
-# Used by GitLab when a pipeline does not define `stages`.
-GITLAB_DEFAULT_STAGES = [".pre", "build", "test", "deploy", ".post"]
-
-
-class CILoader(yaml.SafeLoader):
-    """SafeLoader that accepts GitLab's custom tags (e.g. !reference) instead of failing."""
-
-
-CILoader.add_multi_constructor("!", lambda loader, suffix, node: None)
-
-
-def included_templates(include) -> set[str]:
-    """`template:` entries of a GitLab `include:` (a string, a mapping, or a list of those)."""
-    items = include if isinstance(include, list) else [include]
-    return {
-        str(item["template"])
-        for item in items
-        if isinstance(item, dict) and "template" in item
-    }
-
-
-def ci_security_gaps(repo: Path) -> list[str] | None:
-    """What .gitlab-ci.yml lacks of the required security scanning, or None if there is no such
-    file. An empty list means everything is in place."""
-    path = repo / ".gitlab-ci.yml"
-    try:
-        config = yaml.load(path.read_text(), Loader=CILoader)  # noqa: S506  CILoader is a SafeLoader
-    except OSError:
-        return None
-    except yaml.YAMLError:
-        return ["valid YAML"]
-    if not isinstance(config, dict):
-        return ["valid YAML"]
-    gaps = []
-    templates = included_templates(config.get("include"))
-    gaps += [
-        f"{name} template" for name, t in CI_TEMPLATES.items() if t not in templates
-    ]
-    stages = config.get("stages")
-    stages = stages if isinstance(stages, list) else GITLAB_DEFAULT_STAGES
-    for job, stage in CI_JOB_STAGES.items():
-        if stage not in stages:
-            gaps.append(f"stage {stage}")
-        settings = config.get(job)
-        if not isinstance(settings, dict) or settings.get("stage") != stage:
-            gaps.append(f"{job}: stage {stage}")
-    variables = config.get("variables")
-    variables = variables if isinstance(variables, dict) else {}
-    for name, wanted in CI_VARIABLES.items():
-        if str(variables.get(name)).lower() != wanted:
-            gaps.append(f"{name}={wanted}")
-    return gaps
 
 
 def detect_tools(repo: Path) -> list[str]:
@@ -267,7 +192,6 @@ def repo_status(repo: Path) -> dict:
     info["last_changed"], info["last_changed_file"] = last_changed_file(repo)
     info["has_remote"] = bool(git_out(repo, "remote").strip())
     info["ci"] = detect_ci(repo)
-    info["ci_gaps"] = ci_security_gaps(repo)
     info["dirty"] = any(
         info[k] for k in ("staged", "modified", "untracked", "conflicts")
     )
@@ -321,13 +245,7 @@ def audit_label(r: dict) -> tuple[str, str]:
 
 
 def needs_attention(r: dict) -> bool:
-    return (
-        "error" in r
-        or r["dirty"]
-        or r["ahead"] > 0
-        or r["upstream"] is None
-        or bool(r.get("ci_gaps"))
-    )
+    return "error" in r or r["dirty"] or r["ahead"] > 0 or r["upstream"] is None
 
 
 def is_green(r: dict) -> bool:
@@ -348,12 +266,6 @@ def paint(text: str, key: str, color: bool) -> str:
     return f"\033[{COLORS[key]}m{text}\033[0m" if color else text
 
 
-def ci_gap_text(gaps: list[str]) -> str:
-    if all(f"{name} template" in gaps for name in CI_TEMPLATES):
-        return "CI lacks security scans"  # nothing set up; listing every piece is noise
-    return "CI lacks " + ", ".join(gaps)
-
-
 def summary(r: dict, color: bool = False, green: bool = True) -> str:
     parts = [
         paint(f"{len(r[k])} {k}", k, color)
@@ -368,8 +280,6 @@ def summary(r: dict, color: bool = False, green: bool = True) -> str:
         parts.append(paint("no remote", "no remote", color))
     elif r["upstream"] is None:
         parts.append(paint("no upstream", "no upstream", color))
-    if r.get("ci_gaps"):
-        parts.append(paint(ci_gap_text(r["ci_gaps"]), "ci", color))
     return ", ".join(parts) or (paint("clean", "clean", color) if green else "clean")
 
 
